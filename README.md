@@ -7,11 +7,11 @@
 1. Переменные и типы данных
 2. Управление потоком и функции
 3. ООП в PHP
-4. **👉 Файлы и обработка ошибок**
+4. Файлы и обработка ошибок
 
 **Этап 2 - 3 урока: SQL & PostgreSQL**
 
-5. SELECT, INSERT, UPDATE, DELETE
+5. **👉 SELECT, INSERT, UPDATE, DELETE**
 6. JOIN, подзапросы, индексы
 7. PHP + PostgreSQL через PDO
 
@@ -32,334 +32,381 @@
 
 ---
 
-## Урок 4 — Файлы и обработка ошибок
+Принято, переходим к SQL.
 
-Это последний урок по чистому PHP. После него переходим к SQL и PostgreSQL.
+## Урок 5 — SQL и PostgreSQL: SELECT, INSERT, UPDATE, DELETE
 
-### 1. Простые операции с файлами
+### Подготовка
 
-Для большинства задач хватает двух функций:
+Нужен PostgreSQL 15 или новее. Выбери один из вариантов:
 
-```php
-<?php
+```bash
+# macOS
+brew install postgresql@16
+brew services start postgresql@16
+psql postgres
 
-// Запись — создаёт файл если нет, перезаписывает если есть
-file_put_contents('data.txt', "Hello, World!\n");
+# Ubuntu
+sudo apt install postgresql
+sudo -u postgres psql
 
-// Дозапись в конец файла
-file_put_contents('data.txt', "Вторая строка\n", FILE_APPEND);
-
-// Чтение — возвращает всё содержимое строкой
-$content = file_get_contents('data.txt');
-echo $content;
-
-// Проверки перед работой
-if (file_exists('data.txt')) {
-  echo "Файл существует\n";
-}
-
-// Удалить файл
-unlink('data.txt');
+# Если Docker уже стоит (быстрый путь, подробно разберём на этапе 4)
+docker run --name pg-learn -e POSTGRES_PASSWORD=secret -p 5432:5432 -d postgres:16
+docker exec -it pg-learn psql -U postgres
 ```
 
----
+Ты окажешься в консоли `psql`. Полезные команды (они начинаются с `\` и не требуют `;`):
 
-### 2. Построчное чтение (для больших файлов)
-
-`file_get_contents` загружает файл целиком в память. Для больших файлов (логи, CSV на гигабайты) используй потоки:
-
-```php
-<?php
-
-$handle = fopen('data.csv', 'r'); // r = read, w = write, a = append
-
-if ($handle === false) {
-  // fopen возвращает false если файл не открылся
-  die("Не удалось открыть файл\n");
-}
-
-while (($line = fgets($handle)) !== false) {
-  echo trim($line) . "\n"; // trim убирает \n в конце строки
-}
-
-fclose($handle); // всегда закрывай дескриптор
+```
+\l          список баз данных
+\c shop     подключиться к базе shop
+\dt         список таблиц
+\d products описание таблицы
+\q          выход
 ```
 
-Запись через потоки:
+Создай базу и подключись к ней:
 
-```php
-<?php
-
-$handle = fopen('log.txt', 'a'); // a = append
-fwrite($handle, date('Y-m-d H:i:s') . " — событие\n");
-fclose($handle);
+```sql
+CREATE DATABASE shop;
+\c shop
 ```
 
----
+Несколько правил синтаксиса:
+- Каждый запрос заканчивается `;`.
+- Ключевые слова не зависят от регистра, но по соглашению их пишут заглавными.
+- Строки берутся в **одинарные** кавычки: `'Ноутбук'`. Двойные кавычки нужны для имён таблиц и колонок.
+- Комментарии: `-- до конца строки`.
 
-### 3. Работа с JSON
+### 1. Таблицы и типы данных
 
-JSON — стандарт обмена данными между сервисами. В PHP это `json_encode` / `json_decode`:
+Данные в реляционной БД хранятся в таблицах: колонки задают структуру, строки содержат записи. Создаём таблицу товаров:
 
-```php
-<?php
-
-$data = [
-  ['name' => 'Ноутбук', 'price' => 75000.0],
-  ['name' => 'Мышь',    'price' =>  2500.0],
-];
-
-// Массив → JSON строка
-$json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-file_put_contents('products.json', $json);
-
-// JSON строка → массив (второй аргумент true = ассоциативный массив, не объект)
-$loaded = json_decode(file_get_contents('products.json'), true);
-var_dump($loaded[0]['name']); // string(7) "Ноутбук"
-
-// Проверка ошибок декодирования
-if (json_last_error() !== JSON_ERROR_NONE) {
-  echo "Ошибка JSON: " . json_last_error_msg();
-}
+```sql
+CREATE TABLE products (
+    id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name        VARCHAR(100)   NOT NULL,
+    price       NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+    discount    NUMERIC(5, 2)  NOT NULL DEFAULT 0 CHECK (discount BETWEEN 0 AND 100),
+    in_stock    BOOLEAN        NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMP      NOT NULL DEFAULT NOW()
+);
 ```
 
----
+Основные типы:
 
-### 4. Исключения
+| Тип | Для чего |
+|---|---|
+| `INTEGER`, `BIGINT` | целые числа |
+| `NUMERIC(10, 2)` | точные десятичные числа: 10 цифр всего, 2 после запятой |
+| `VARCHAR(n)`, `TEXT` | строки с ограничением длины и без него |
+| `BOOLEAN` | `TRUE` / `FALSE` |
+| `TIMESTAMP`, `DATE` | дата и время, только дата |
 
-Исключения — механизм обработки ошибок. Вместо `die()` или возврата `false` бросай исключение, а в вызывающем коде лови его:
+Деньги всегда хранят в `NUMERIC`, не в `FLOAT`. Помнишь урок 1, где мы считали цены? Числа с плавающей точкой дают ошибки округления вроде `0.1 + 0.2 = 0.30000000000000004`, а в финансах это недопустимо.
 
-```php
-<?php
+Что значат ограничения:
+- `PRIMARY KEY` — уникальный идентификатор строки.
+- `GENERATED ALWAYS AS IDENTITY` — база сама выдаёт `id` по порядку (1, 2, 3…).
+- `NOT NULL` — значение обязательно.
+- `DEFAULT` — значение, если при вставке ничего не указали.
+- `CHECK` — произвольное условие. Цена `-5` база не пропустит.
 
-function divide(int $a, int $b): float
-{
-  if ($b === 0) {
-    throw new \InvalidArgumentException("Делитель не может быть нулём");
-  }
-  return $a / $b;
-}
+Ограничения защищают данные на уровне БД, даже если в коде приложения есть баг.
 
-try {
-  echo divide(10, 2) . "\n";  // 5
-  echo divide(10, 0) . "\n";  // бросает исключение
-  echo "Эта строка не выполнится\n";
-} catch (\InvalidArgumentException $e) {
-  echo "Ошибка: " . $e->getMessage() . "\n";
-} finally {
-  // finally выполняется ВСЕГДА — и при ошибке, и без неё
-  echo "Блок finally\n";
-}
+### 2. INSERT — добавление данных
+
+```sql
+-- Одна строка. Колонки, которые не указаны, берут DEFAULT
+INSERT INTO products (name, price, discount)
+VALUES ('Ноутбук', 75000.00, 10);
+
+-- Несколько строк сразу
+INSERT INTO products (name, price)
+VALUES
+    ('Мышь', 2500.00),
+    ('Клавиатура', 11052.63);
+
+-- RETURNING (особенность PostgreSQL) возвращает данные вставленной строки
+INSERT INTO products (name, price)
+VALUES ('Монитор', 24990.00)
+RETURNING id;
 ```
 
-Несколько `catch` — ловят разные типы исключений:
+`RETURNING id` пригодится в Laravel и PDO: так ты сразу узнаешь id новой записи, без лишнего запроса.
 
-```php
-<?php
+### 3. SELECT — чтение данных
 
-try {
-  // ... какой-то код
-} catch (\InvalidArgumentException $e) {
-  echo "Неверный аргумент: " . $e->getMessage();
-} catch (\RuntimeException $e) {
-  echo "Ошибка выполнения: " . $e->getMessage();
-} catch (\Throwable $e) {
-  // Ловит всё остальное, включая Error (не только Exception)
-  echo "Неизвестная ошибка: " . $e->getMessage();
-}
+```sql
+SELECT * FROM products;             -- все колонки (в реальном коде лучше перечислять нужные)
+SELECT name, price FROM products;   -- только нужные колонки
 ```
 
----
+**Фильтрация через WHERE:**
 
-### 5. Пользовательские исключения
-
-Наследуй от стандартных классов, чтобы создавать смысловые исключения для своего кода:
-
-```php
-<?php
-
-// Базовый класс для всех ошибок хранилища
-class StorageException extends \RuntimeException {}
-
-// Конкретные типы — можно ловить по отдельности
-class FileNotFoundException extends StorageException {}
-class FileCorruptedException extends StorageException {}
-
-function readJson(string $path): array
-{
-  if (!file_exists($path)) {
-    throw new FileNotFoundException("Файл не найден: $path");
-  }
-
-  $content = file_get_contents($path);
-  $data    = json_decode($content, true);
-
-  if (json_last_error() !== JSON_ERROR_NONE) {
-    throw new FileCorruptedException("JSON повреждён: $path");
-  }
-
-  return $data;
-}
-
-try {
-  $data = readJson('missing.json');
-} catch (FileNotFoundException $e) {
-  echo "Файл отсутствует: " . $e->getMessage();
-} catch (FileCorruptedException $e) {
-  echo "Данные битые: " . $e->getMessage();
-}
+```sql
+SELECT name, price FROM products WHERE price > 5000;
+SELECT * FROM products WHERE discount > 0 AND in_stock = TRUE;
+SELECT * FROM products WHERE price < 1000 OR price > 50000;
+SELECT * FROM products WHERE NOT in_stock;
 ```
 
----
+**Полезные операторы:**
 
-### 6. strict_types
+```sql
+-- BETWEEN включает обе границы
+SELECT * FROM products WHERE price BETWEEN 2000 AND 30000;
 
-Добавляй это в начало каждого файла — включает строгую проверку типов. Без него PHP молча приведёт `"42"` к `int`, с ним — бросит `TypeError`:
+-- IN — одно из значений списка
+SELECT * FROM products WHERE name IN ('Мышь', 'Монитор');
 
-```php
-<?php
-declare(strict_types=1); // всегда первой строкой после <?php
+-- LIKE — поиск по шаблону: % значит «любые символы», _ значит «один символ»
+SELECT * FROM products WHERE name LIKE 'К%';       -- начинается с К
+SELECT * FROM products WHERE name ILIKE '%к%';     -- ILIKE не учитывает регистр (только PostgreSQL)
 
-function add(int $a, int $b): int
-{
-  return $a + $b;
-}
-
-add(1, 2);     // OK
-add(1, "2");   // TypeError: Argument #2 must be of type int, string given
-add(1, 2.9);   // TypeError: Argument #2 must be of type int, float given
+-- NULL нельзя сравнивать через =, нужен IS NULL
+SELECT * FROM products WHERE discount IS NULL;
+SELECT * FROM products WHERE discount IS NOT NULL;
 ```
 
-В Laravel `strict_types=1` — стандарт. Привыкай сейчас.
+**Сортировка и ограничение:**
+
+```sql
+SELECT name, price FROM products ORDER BY price DESC;            -- от дорогих к дешёвым
+SELECT name, price FROM products ORDER BY discount DESC, name;   -- по нескольким полям
+
+SELECT name, price FROM products ORDER BY price DESC LIMIT 3;    -- топ-3
+SELECT name, price FROM products ORDER BY id LIMIT 10 OFFSET 20; -- пагинация: пропустить 20, взять 10
+```
+
+Без `ORDER BY` порядок строк не гарантирован. Если порядок важен, указывай его явно.
+
+**Вычисляемые колонки и алиасы:**
+
+```sql
+SELECT
+    name,
+    price,
+    ROUND(price * (1 - discount / 100), 2) AS final_price
+FROM products;
+```
+
+`AS final_price` даёт колонке имя. Ровно то же самое считала функция `calcTotal` в PHP, только теперь расчёт происходит в базе.
+
+**Агрегатные функции** сворачивают много строк в одно значение:
+
+```sql
+SELECT
+    COUNT(*)   AS total_products,
+    SUM(price) AS total_price,
+    AVG(price) AS avg_price,
+    MIN(price) AS cheapest,
+    MAX(price) AS most_expensive
+FROM products
+WHERE in_stock = TRUE;
+```
+
+`WHERE` сначала отфильтровывает строки, потом агрегат считается по оставшимся. Группировку `GROUP BY` разберём в следующем уроке.
+
+### 4. UPDATE — изменение данных
+
+```sql
+-- Изменить одну строку
+UPDATE products SET price = 79000.00 WHERE id = 1;
+
+-- Изменить несколько колонок сразу
+UPDATE products SET price = 2700.00, discount = 5 WHERE name = 'Мышь';
+
+-- Значение можно считать от текущего
+UPDATE products SET price = price * 1.10 WHERE price < 5000;
+```
+
+### 5. DELETE — удаление данных
+
+```sql
+DELETE FROM products WHERE id = 3;
+DELETE FROM products WHERE in_stock = FALSE;
+```
+
+**Главное правило:** `UPDATE` или `DELETE` без `WHERE` затронет **все строки таблицы**. Без отката это одна из самых частых причин потери данных.
+
+Две защитные привычки:
+
+1. Перед `UPDATE` или `DELETE` напиши тот же `WHERE` в `SELECT` и посмотри, какие строки попадут под удар.
+2. Используй транзакцию. `BEGIN` открывает её, `ROLLBACK` откатывает всё, `COMMIT` фиксирует:
+
+```sql
+BEGIN;
+DELETE FROM products WHERE price < 500;
+SELECT * FROM products;   -- проверяем результат
+ROLLBACK;                 -- не понравилось, откатываем (или COMMIT; чтобы сохранить)
+```
+
+Транзакции мы подробно разберём позже, пока достаточно знать этот приём.
 
 ---
 
 ## Практическое задание
 
-Создай файл `lesson4.php` — система хранения корзины в JSON.
+Создай файл `lesson5.sql` и пиши в него все запросы по порядку. Запускай так:
 
-**Что реализовать:**
-
-Два кастомных исключения: `FileNotFoundException` и `FileCorruptedException` — оба наследуют `\RuntimeException`.
-
-Класс `JsonStorage` с тремя методами: `write(string $path, array $data): void` — кодирует массив в JSON и пишет в файл, бросает `\RuntimeException` если запись не удалась. `read(string $path): array` — читает файл и декодирует JSON, бросает `FileNotFoundException` или `FileCorruptedException` в соответствующих ситуациях. `delete(string $path): void` — удаляет файл, бросает `FileNotFoundException` если его нет.
-
-В основном коде: создай массив из трёх товаров (те же что в уроке 3 или новые), сохрани в `cart.json`, прочитай обратно и выведи список. Затем попробуй прочитать `ghost.json` (несуществующий) и поймай исключение. Затем удали `cart.json`.
-
-Ожидаемый вывод:
-
+```bash
+psql -U postgres -d shop -f lesson5.sql
 ```
-Сохранено 3 товара в cart.json
 
-Загружено из файла:
- - Ноутбук: 67500.00 руб.
- - Мышь: 2500.00 руб.
- - Клавиатура: 10500.00 руб.
+(для варианта с Docker: `docker exec -i pg-learn psql -U postgres -d shop < lesson5.sql`)
 
-[Ошибка] Файл не найден: ghost.json
-cart.json удалён
-```
+**Часть 1. Структура и данные**
+
+Создай таблицу `products` с колонками: `id` (автоинкремент, первичный ключ), `name`, `price`, `discount` (по умолчанию 0), `category` (`VARCHAR(50)`, обязательная), `in_stock` (по умолчанию `TRUE`), `created_at` (по умолчанию текущее время). Добавь `CHECK` на цену и скидку. Если таблица осталась с примера выше, удали её командой `DROP TABLE products;` и создай заново.
+
+Затем одним `INSERT` добавь 8 товаров:
+
+| name | price | discount | category |
+|---|---|---|---|
+| Ноутбук | 75000.00 | 10 | электроника |
+| Мышь | 2500.00 | 0 | электроника |
+| Клавиатура | 11052.63 | 5 | электроника |
+| Монитор | 24990.00 | 15 | электроника |
+| Стол | 18000.00 | 0 | мебель |
+| Кресло | 32000.00 | 20 | мебель |
+| Лампа | 1500.00 | 0 | мебель |
+| Блокнот | 250.00 | 0 | канцелярия |
+
+**Часть 2. Запросы на чтение (по одному на пункт)**
+
+1. Все товары, отсортированные по цене от дорогих к дешёвым.
+2. Товары категории `электроника` с ценой от 2000 до 30000 включительно.
+3. Товары, в названии которых есть буква «к» (без учёта регистра).
+4. Название, цена и итоговая цена со скидкой (`final_price`, округлённая до 2 знаков) для каждого товара, отсортированные по `final_price` по возрастанию.
+5. Три самых дорогих товара.
+6. Количество товаров, средняя цена и максимальная цена в категории `электроника`.
+
+**Часть 3. Изменение данных**
+
+7. Подними цену всех товаров категории `мебель` на 10%.
+8. Пометь `Лампу` как отсутствующую на складе (`in_stock = FALSE`).
+9. Удали все товары дешевле 500 рублей.
+10. Выведи итоговое состояние таблицы, чтобы проверить результат.
+
+Перед пунктами 7–9 сделай проверочный `SELECT` с тем же `WHERE`, как в разделе про `UPDATE` и `DELETE`. Можешь по желанию обернуть их в `BEGIN` / `ROLLBACK` и убедиться, что откат работает.
 
 ---
 
 ## Решение практического задания
 
-Покажу — но советую хотя бы пробежаться по коду и понять каждую строку, прежде чем двигаться дальше. SQL без понимания исключений будет труднее.
+Вот полное решение `lesson5.sql` с комментариями.
 
-```php
-<?php
-declare(strict_types=1);
+```sql
+-- ===== Часть 1. Структура и данные =====
 
-// --- Кастомные исключения ---
+DROP TABLE IF EXISTS products;   -- IF EXISTS: файл можно запускать повторно без ошибок
 
-class FileNotFoundException extends \RuntimeException {}
-class FileCorruptedException extends \RuntimeException {}
+CREATE TABLE products (
+    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name       VARCHAR(100)   NOT NULL,
+    price      NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+    discount   NUMERIC(5, 2)  NOT NULL DEFAULT 0 CHECK (discount BETWEEN 0 AND 100),
+    category   VARCHAR(50)    NOT NULL,
+    in_stock   BOOLEAN        NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP      NOT NULL DEFAULT NOW()
+);
 
-// --- Класс хранилища ---
+INSERT INTO products (name, price, discount, category) VALUES
+    ('Ноутбук',    75000.00, 10, 'электроника'),
+    ('Мышь',        2500.00,  0, 'электроника'),
+    ('Клавиатура', 11052.63,  5, 'электроника'),
+    ('Монитор',    24990.00, 15, 'электроника'),
+    ('Стол',       18000.00,  0, 'мебель'),
+    ('Кресло',     32000.00, 20, 'мебель'),
+    ('Лампа',       1500.00,  0, 'мебель'),
+    ('Блокнот',      250.00,  0, 'канцелярия');
 
-class JsonStorage
-{
-  public function write(string $path, array $data): void
-  {
-    $json   = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $result = file_put_contents($path, $json);
 
-    // file_put_contents возвращает false при ошибке записи
-    if ($result === false) {
-      throw new \RuntimeException("Не удалось записать файл: $path");
-    }
-  }
+-- ===== Часть 2. Чтение =====
 
-  public function read(string $path): array
-  {
-    if (!file_exists($path)) {
-      throw new FileNotFoundException("Файл не найден: $path");
-    }
+-- 1. Все товары от дорогих к дешёвым
+SELECT * FROM products ORDER BY price DESC;
 
-    $content = file_get_contents($path);
-    $data    = json_decode($content, true);
+-- 2. Электроника с ценой от 2000 до 30000 (BETWEEN включает обе границы)
+SELECT *
+FROM products
+WHERE category = 'электроника'
+  AND price BETWEEN 2000 AND 30000;
+-- Результат: Мышь, Клавиатура, Монитор (Ноутбук дороже 30000)
 
-    // json_decode возвращает null при невалидном JSON
-    if (json_last_error() !== JSON_ERROR_NONE) {
-      throw new FileCorruptedException("JSON повреждён: $path");
-    }
+-- 3. Название содержит «к» в любом регистре
+SELECT * FROM products WHERE name ILIKE '%к%';
+-- Результат: Ноутбук, Клавиатура, Кресло, Блокнот
 
-    return $data;
-  }
+-- 4. Цена со скидкой, по возрастанию
+SELECT
+    name,
+    price,
+    ROUND(price * (1 - discount / 100), 2) AS final_price
+FROM products
+ORDER BY final_price;
 
-  public function delete(string $path): void
-  {
-    if (!file_exists($path)) {
-      throw new FileNotFoundException("Файл не найден: $path");
-    }
+-- 5. Топ-3 по цене
+SELECT name, price FROM products ORDER BY price DESC LIMIT 3;
+-- Результат: Ноутбук, Кресло, Монитор
 
-    unlink($path);
-  }
-}
+-- 6. Статистика по электронике
+SELECT
+    COUNT(*)             AS total_products,
+    ROUND(AVG(price), 2) AS avg_price,
+    MAX(price)           AS max_price
+FROM products
+WHERE category = 'электроника';
+-- Результат: 4 | 28385.66 | 75000.00
 
-// --- Основной код ---
 
-$storage = new JsonStorage();
+-- ===== Часть 3. Изменение данных =====
 
-$cart = [
-  ['name' => 'Ноутбук',    'price' => 75000.00, 'discount' => 10.0],
-  ['name' => 'Мышь',       'price' =>  2500.00, 'discount' =>  0.0],
-  ['name' => 'Клавиатура', 'price' => 11052.63, 'discount' =>  5.0],
-];
+BEGIN;
 
-// Сохранение
-$storage->write('cart.json', $cart);
-echo "Сохранено " . count($cart) . " товара в cart.json" . PHP_EOL;
+-- 7. Мебель дорожает на 10%
+SELECT name, price FROM products WHERE category = 'мебель';   -- проверка перед UPDATE
+UPDATE products SET price = ROUND(price * 1.10, 2) WHERE category = 'мебель';
 
-// Чтение и вывод
-echo PHP_EOL . "Загружено из файла:" . PHP_EOL;
+-- 8. Лампы нет на складе
+SELECT * FROM products WHERE name = 'Лампа';                  -- проверка
+UPDATE products SET in_stock = FALSE WHERE name = 'Лампа';
 
-$loaded = $storage->read('cart.json');
+-- 9. Удаляем всё дешевле 500
+SELECT * FROM products WHERE price < 500;                     -- проверка
+DELETE FROM products WHERE price < 500;
 
-foreach ($loaded as $item) {
-  $total = $item['price'] * (1 - $item['discount'] / 100);
-  echo " - {$item['name']}: " . number_format($total, 2, '.', '') . " руб." . PHP_EOL;
-}
+COMMIT;   -- если хочешь потренировать откат, замени на ROLLBACK;
 
-// Попытка прочитать несуществующий файл
-echo PHP_EOL;
-try {
-  $storage->read('ghost.json');
-} catch (FileNotFoundException $e) {
-  echo "[Ошибка] " . $e->getMessage() . PHP_EOL;
-}
-
-// Удаление
-$storage->delete('cart.json');
-echo "cart.json удалён" . PHP_EOL;
+-- 10. Итоговое состояние
+SELECT * FROM products ORDER BY id;
 ```
 
-**Три вещи, которые важно понять:**
+Итоговый `SELECT` должен показать такое (без колонки `created_at`):
 
-`file_put_contents` возвращает `false` при ошибке — не бросает исключение само по себе. Поэтому нужна явная проверка `=== false`. Строгое сравнение важно: `0` (записано 0 байт) тоже вернул бы `false` при нестрогом `==`.
+| id | name | price | discount | category | in_stock |
+|---|---|---|---|---|---|
+| 1 | Ноутбук | 75000.00 | 10.00 | электроника | t |
+| 2 | Мышь | 2500.00 | 0.00 | электроника | t |
+| 3 | Клавиатура | 11052.63 | 5.00 | электроника | t |
+| 4 | Монитор | 24990.00 | 15.00 | электроника | t |
+| 5 | Стол | 19800.00 | 0.00 | мебель | t |
+| 6 | Кресло | 35200.00 | 20.00 | мебель | t |
+| 7 | Лампа | 1650.00 | 0.00 | мебель | f |
 
-`json_decode` возвращает `null` при невалидном JSON — но `null` это ещё не ошибка сама по себе, ведь можно было сохранить `null` намеренно. Поэтому проверяем через `json_last_error()`, который хранит код последней ошибки декодирования.
+**На что стоит обратить внимание:**
 
-Оба кастомных исключения — пустые классы. Тело не нужно, всё нужное уже есть в `\RuntimeException`. Смысл их существования — в имени: код `catch (FileNotFoundException $e)` читается как документация.
+`ORDER BY final_price` в запросе 4 использует алиас из `SELECT`. В PostgreSQL так можно только в `ORDER BY`. В `WHERE` алиас уже не сработает, потому что `WHERE` выполняется раньше, чем вычисляются выражения из `SELECT`. Там пришлось бы повторить всё выражение целиком.
 
-Запусти, убедись что вывод совпадает — и переходим к Уроку 5: SQL и PostgreSQL.
+`ROUND(AVG(price), 2)` в запросе 6 нужен, потому что `AVG` возвращает `NUMERIC` с длинным хвостом знаков (`28385.6575000000000000`). Без округления вывод был бы неудобным.
+
+`ILIKE` в запросе 3 с кириллицей зависит от локали базы. В образе `postgres` из Docker и в обычной установке с UTF-8 всё работает. Если база создана с локалью `C`, регистр у не-ASCII символов может не учитываться. Если найдёшь только «Клавиатуру» и «Кресло» или только «Ноутбук» и «Блокнот», причина в этом.
+
+В пункте 7 `ROUND` формально не обязателен: колонка `NUMERIC(10, 2)` сама округлит значение при записи. Но явное округление показывает намерение и делает запрос понятнее.
+
+Строки с `id = 8` в таблице нет, а новая вставка получит `id = 9`, а не 8. Счётчик `IDENTITY` никогда не переиспользует выданные номера, даже после `DELETE`. Это нормально и даже полезно: старые ссылки на `id` никогда случайно не укажут на другую запись.
+
+Транзакция вокруг части 3 здесь для привычки. В реальной работе так делают всегда, когда запускают `UPDATE` или `DELETE` руками на живой базе.
+
+Запусти файл, сверь вывод с таблицей выше, и переходим к Уроку 6: JOIN, подзапросы и индексы.
