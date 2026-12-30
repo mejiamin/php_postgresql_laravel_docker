@@ -11,8 +11,8 @@
 
 **Этап 2 - 3 урока: SQL & PostgreSQL**
 
-5. **👉 SELECT, INSERT, UPDATE, DELETE**
-6. JOIN, подзапросы, индексы
+5. SELECT, INSERT, UPDATE, DELETE
+6. **👉 JOIN, подзапросы, индексы**
 7. PHP + PostgreSQL через PDO
 
 **Этап 3 - 6 урока: Laravel**
@@ -32,381 +32,461 @@
 
 ---
 
-Принято, переходим к SQL.
+## Урок 6: JOIN, подзапросы и индексы
 
-## Урок 5 — SQL и PostgreSQL: SELECT, INSERT, UPDATE, DELETE
+В уроке 5 всё лежало в одной таблице, и категория была просто строкой. В реальных проектах данные раскладывают по нескольким таблицам и связывают ключами. Сегодня научимся собирать их обратно запросами.
 
-### Подготовка
+### 1. Зачем несколько таблиц
 
-Нужен PostgreSQL 15 или новее. Выбери один из вариантов:
+Если хранить `'электроника'` строкой в каждом товаре, опечатка `'электроннка'` создаст «новую» категорию, а переименование потребует обновить тысячи строк. Поэтому категорию выносят в отдельную таблицу, а в товаре хранят только ссылку на неё. Эта ссылка называется **внешним ключом** (`FOREIGN KEY`), и база не позволит сослаться на несуществующую категорию.
 
-```bash
-# macOS
-brew install postgresql@16
-brew services start postgresql@16
-psql postgres
-
-# Ubuntu
-sudo apt install postgresql
-sudo -u postgres psql
-
-# Если Docker уже стоит (быстрый путь, подробно разберём на этапе 4)
-docker run --name pg-learn -e POSTGRES_PASSWORD=secret -p 5432:5432 -d postgres:16
-docker exec -it pg-learn psql -U postgres
-```
-
-Ты окажешься в консоли `psql`. Полезные команды (они начинаются с `\` и не требуют `;`):
+Мы построим мини-магазин из пяти таблиц:
 
 ```
-\l          список баз данных
-\c shop     подключиться к базе shop
-\dt         список таблиц
-\d products описание таблицы
-\q          выход
+categories ──< products ──< order_items >── orders >── customers
 ```
 
-Создай базу и подключись к ней:
+Связи «один ко многим»: в одной категории много товаров, у одного клиента много заказов. Заказ и товар связаны «многие ко многим» (в заказе много товаров, товар входит в разные заказы), и эту связь реализует промежуточная таблица `order_items`.
+
+### 2. Подготовка схемы
+
+Скрипт удалит таблицу `products` из прошлого урока. Твой `lesson5.sql` остаётся в файле, поэтому ничего не потеряется. Если хочешь оставить старую базу нетронутой, сначала выполни `CREATE DATABASE shop2;` и подключись к ней через `\c shop2`.
+
+Сохрани как `setup6.sql`:
 
 ```sql
-CREATE DATABASE shop;
-\c shop
-```
+DROP TABLE IF EXISTS order_items, orders, customers, products, categories;
 
-Несколько правил синтаксиса:
-- Каждый запрос заканчивается `;`.
-- Ключевые слова не зависят от регистра, но по соглашению их пишут заглавными.
-- Строки берутся в **одинарные** кавычки: `'Ноутбук'`. Двойные кавычки нужны для имён таблиц и колонок.
-- Комментарии: `-- до конца строки`.
+CREATE TABLE categories (
+    id   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(50) NOT NULL UNIQUE
+);
 
-### 1. Таблицы и типы данных
-
-Данные в реляционной БД хранятся в таблицах: колонки задают структуру, строки содержат записи. Создаём таблицу товаров:
-
-```sql
 CREATE TABLE products (
     id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name        VARCHAR(100)   NOT NULL,
-    price       NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
-    discount    NUMERIC(5, 2)  NOT NULL DEFAULT 0 CHECK (discount BETWEEN 0 AND 100),
-    in_stock    BOOLEAN        NOT NULL DEFAULT TRUE,
-    created_at  TIMESTAMP      NOT NULL DEFAULT NOW()
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    name        VARCHAR(100)  NOT NULL,
+    price       NUMERIC(10,2) NOT NULL CHECK (price >= 0)
+);
+
+CREATE TABLE customers (
+    id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name  VARCHAR(100) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    city  VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE orders (
+    id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    customer_id INTEGER     NOT NULL REFERENCES customers(id),
+    status      VARCHAR(20) NOT NULL DEFAULT 'new',
+    created_at  TIMESTAMP   NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE order_items (
+    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    order_id   INTEGER       NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    product_id INTEGER       NOT NULL REFERENCES products(id),
+    quantity   INTEGER       NOT NULL CHECK (quantity > 0),
+    unit_price NUMERIC(10,2) NOT NULL   -- цена на момент заказа
+);
+
+INSERT INTO categories (name) VALUES
+    ('электроника'), ('мебель'), ('канцелярия'), ('книги');
+
+INSERT INTO products (category_id, name, price) VALUES
+    (1, 'Ноутбук',    75000.00),
+    (1, 'Мышь',        2500.00),
+    (1, 'Клавиатура', 11000.00),
+    (2, 'Стол',       18000.00),
+    (2, 'Кресло',     32000.00),
+    (3, 'Блокнот',      250.00);
+
+INSERT INTO customers (name, email, city) VALUES
+    ('Анна',  'anna@example.com',  'Москва'),
+    ('Борис', 'boris@example.com', 'Казань'),
+    ('Вера',  'vera@example.com',  'Москва'),
+    ('Глеб',  'gleb@example.com',  'Сочи');
+
+INSERT INTO orders (customer_id, status) VALUES
+    (1, 'paid'), (1, 'paid'), (2, 'new'), (3, 'paid');
+
+INSERT INTO order_items (order_id, product_id, quantity, unit_price) VALUES
+    (1, 1,  1, 75000.00),
+    (1, 2,  2,  2500.00),
+    (2, 6, 10,   250.00),
+    (3, 4,  1, 18000.00),
+    (3, 5,  1, 32000.00),
+    (4, 3,  1, 11000.00),
+    (4, 2,  1,  2500.00);
+```
+
+Обрати внимание: в `order_items` есть `unit_price`, хотя цена уже лежит в `products`. Это не ошибка. Цена товара завтра изменится, а сумма уже оформленного заказа меняться не должна, поэтому цену на момент покупки копируют в строку заказа.
+
+`ON DELETE CASCADE` означает: при удалении заказа его строки удалятся автоматически.
+
+Запуск: `psql -U postgres -d shop -f setup6.sql`
+
+В категории «книги» нет товаров, а у клиента Глеба нет заказов. Это сделано намеренно: на них мы увидим разницу между видами JOIN.
+
+### 3. JOIN
+
+Алиасы (`p`, `c`) сокращают запись. Без них пришлось бы писать `products.category_id = categories.id`.
+
+**INNER JOIN** (или просто `JOIN`) оставляет только строки, у которых нашлась пара в обеих таблицах:
+
+```sql
+SELECT p.name, p.price, c.name AS category
+FROM products p
+JOIN categories c ON c.id = p.category_id;
+```
+
+Категории «книги» в результате нет: товаров с ней не связано.
+
+**LEFT JOIN** оставляет все строки левой таблицы, а если пары нет, подставляет `NULL`:
+
+```sql
+SELECT c.name AS category, p.name AS product
+FROM categories c
+LEFT JOIN products p ON p.category_id = c.id;
+```
+
+Теперь «книги» присутствуют, а в колонке `product` у них `NULL`. Это основной инструмент для вопросов вида «покажи всех клиентов, даже тех, кто ничего не заказывал».
+
+Есть ещё `RIGHT JOIN` (зеркальный LEFT, на практике используется редко: проще поменять таблицы местами) и `FULL JOIN` (все строки с обеих сторон).
+
+**Цепочка JOIN** собирает больше двух таблиц:
+
+```sql
+SELECT o.id AS order_id, cu.name AS customer, p.name AS product, oi.quantity
+FROM orders o
+JOIN customers   cu ON cu.id = o.customer_id
+JOIN order_items oi ON oi.order_id = o.id
+JOIN products    p  ON p.id = oi.product_id
+ORDER BY o.id;
+```
+
+**Типичная ловушка.** Условие на правую таблицу в `WHERE` ломает LEFT JOIN:
+
+```sql
+-- Неверно: строки с NULL отфильтруются, получится обычный INNER JOIN
+SELECT c.name, p.name
+FROM categories c
+LEFT JOIN products p ON p.category_id = c.id
+WHERE p.price > 1000;
+
+-- Верно: условие внутри ON
+SELECT c.name, p.name
+FROM categories c
+LEFT JOIN products p ON p.category_id = c.id AND p.price > 1000;
+```
+
+### 4. GROUP BY и HAVING
+
+`GROUP BY` разбивает строки на группы, а агрегатные функции считаются внутри каждой группы:
+
+```sql
+SELECT c.name AS category, COUNT(p.id) AS products_count
+FROM categories c
+LEFT JOIN products p ON p.category_id = c.id
+GROUP BY c.name;
+```
+
+Результат: электроника 3, мебель 2, канцелярия 1, книги 0.
+
+Здесь важна разница между `COUNT(*)` и `COUNT(p.id)`. `COUNT(*)` считает строки, поэтому у «книг» получилась бы 1 (строка с `NULL`). `COUNT(p.id)` пропускает `NULL` и честно даёт 0.
+
+Правило: каждая колонка в `SELECT`, не обёрнутая в агрегат, должна быть в `GROUP BY`.
+
+Сумма каждого заказа:
+
+```sql
+SELECT o.id, SUM(oi.quantity * oi.unit_price) AS total
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.id
+GROUP BY o.id
+ORDER BY o.id;
+```
+
+Для заказа 1 получится 80000.00 (75000 плюс 2 мыши по 2500).
+
+**HAVING** фильтрует уже готовые группы. `WHERE` работает до группировки и видит отдельные строки, `HAVING` работает после и видит агрегаты:
+
+```sql
+SELECT o.customer_id, SUM(oi.quantity * oi.unit_price) AS spent
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.id
+GROUP BY o.customer_id
+HAVING SUM(oi.quantity * oi.unit_price) > 20000;
+```
+
+Порядок выполнения: `FROM/JOIN`, затем `WHERE`, `GROUP BY`, `HAVING`, `SELECT`, `ORDER BY`, `LIMIT`. Он объясняет, почему алиас из `SELECT` нельзя использовать в `WHERE` и `HAVING`.
+
+**COALESCE** подставляет значение вместо `NULL`. Он нужен, когда LEFT JOIN даёт пустые суммы:
+
+```sql
+SELECT COALESCE(SUM(x), 0) FROM ...;   -- NULL превратится в 0
+```
+
+### 5. Подзапросы
+
+Подзапрос — это `SELECT` внутри другого запроса.
+
+**Скалярный** (возвращает одно значение):
+
+```sql
+-- Товары дороже средней цены
+SELECT name, price
+FROM products
+WHERE price > (SELECT AVG(price) FROM products);
+```
+
+**С IN** (возвращает список):
+
+```sql
+-- Клиенты, у которых есть хотя бы один заказ
+SELECT name FROM customers
+WHERE id IN (SELECT customer_id FROM orders);
+```
+
+**EXISTS / NOT EXISTS** проверяет, есть ли хотя бы одна строка. Это самый надёжный способ найти «тех, у кого чего-то нет»:
+
+```sql
+-- Клиенты без заказов
+SELECT name FROM customers c
+WHERE NOT EXISTS (
+    SELECT 1 FROM orders o WHERE o.customer_id = c.id
 );
 ```
 
-Основные типы:
+Подзапрос здесь ссылается на `c.id` из внешнего запроса, такой подзапрос называется коррелированным. `SELECT 1` — привычная запись: содержимое не важно, важно только наличие строк.
 
-| Тип | Для чего |
-|---|---|
-| `INTEGER`, `BIGINT` | целые числа |
-| `NUMERIC(10, 2)` | точные десятичные числа: 10 цифр всего, 2 после запятой |
-| `VARCHAR(n)`, `TEXT` | строки с ограничением длины и без него |
-| `BOOLEAN` | `TRUE` / `FALSE` |
-| `TIMESTAMP`, `DATE` | дата и время, только дата |
+Для `NOT IN` есть ловушка: если в подзапросе встретится хотя бы один `NULL`, условие не вернёт ничего. С `NOT EXISTS` такой проблемы нет, поэтому предпочитай его.
 
-Деньги всегда хранят в `NUMERIC`, не в `FLOAT`. Помнишь урок 1, где мы считали цены? Числа с плавающей точкой дают ошибки округления вроде `0.1 + 0.2 = 0.30000000000000004`, а в финансах это недопустимо.
-
-Что значат ограничения:
-- `PRIMARY KEY` — уникальный идентификатор строки.
-- `GENERATED ALWAYS AS IDENTITY` — база сама выдаёт `id` по порядку (1, 2, 3…).
-- `NOT NULL` — значение обязательно.
-- `DEFAULT` — значение, если при вставке ничего не указали.
-- `CHECK` — произвольное условие. Цена `-5` база не пропустит.
-
-Ограничения защищают данные на уровне БД, даже если в коде приложения есть баг.
-
-### 2. INSERT — добавление данных
+**CTE (`WITH`)** даёт подзапросу имя и делает длинные запросы читаемыми:
 
 ```sql
--- Одна строка. Колонки, которые не указаны, берут DEFAULT
-INSERT INTO products (name, price, discount)
-VALUES ('Ноутбук', 75000.00, 10);
-
--- Несколько строк сразу
-INSERT INTO products (name, price)
-VALUES
-    ('Мышь', 2500.00),
-    ('Клавиатура', 11052.63);
-
--- RETURNING (особенность PostgreSQL) возвращает данные вставленной строки
-INSERT INTO products (name, price)
-VALUES ('Монитор', 24990.00)
-RETURNING id;
+WITH order_totals AS (
+    SELECT order_id, SUM(quantity * unit_price) AS total
+    FROM order_items
+    GROUP BY order_id
+)
+SELECT o.id, c.name, ot.total
+FROM orders o
+JOIN customers c      ON c.id = o.customer_id
+JOIN order_totals ot  ON ot.order_id = o.id;
 ```
 
-`RETURNING id` пригодится в Laravel и PDO: так ты сразу узнаешь id новой записи, без лишнего запроса.
+### 6. Индексы
 
-### 3. SELECT — чтение данных
+Без индекса запрос `WHERE customer_id = 42` проверяет каждую строку таблицы (Seq Scan). Индекс — отдельная структура (по умолчанию B-дерево), которая позволяет найти нужные строки быстро, как оглавление в книге.
 
 ```sql
-SELECT * FROM products;             -- все колонки (в реальном коде лучше перечислять нужные)
-SELECT name, price FROM products;   -- только нужные колонки
+CREATE INDEX idx_orders_customer_id ON orders (customer_id);
 ```
 
-**Фильтрация через WHERE:**
+Что нужно знать:
+
+PostgreSQL автоматически создаёт индексы для `PRIMARY KEY` и `UNIQUE`, но **не** для внешних ключей. Колонки вроде `orders.customer_id` и `order_items.order_id` нужно индексировать самому: по ним постоянно идут JOIN и фильтры.
+
+Индекс ускоряет чтение, но замедляет `INSERT`, `UPDATE` и `DELETE` и занимает место, потому что его нужно обновлять вместе с таблицей. Поэтому индексируют то, по чему реально ищут, а не всё подряд.
+
+Увидеть план выполнения можно через `EXPLAIN ANALYZE`:
 
 ```sql
-SELECT name, price FROM products WHERE price > 5000;
-SELECT * FROM products WHERE discount > 0 AND in_stock = TRUE;
-SELECT * FROM products WHERE price < 1000 OR price > 50000;
-SELECT * FROM products WHERE NOT in_stock;
+EXPLAIN ANALYZE SELECT * FROM order_log WHERE customer_id = 42;
 ```
 
-**Полезные операторы:**
+В выводе смотри на тип сканирования: `Seq Scan` (перебор всей таблицы) или `Index Scan` / `Bitmap Index Scan` (по индексу), и на время `Execution Time`. На маленьких таблицах планировщик всё равно выберет `Seq Scan`, потому что так быстрее, поэтому для эксперимента нужны данные побольше. Сгенерируем их:
 
 ```sql
--- BETWEEN включает обе границы
-SELECT * FROM products WHERE price BETWEEN 2000 AND 30000;
-
--- IN — одно из значений списка
-SELECT * FROM products WHERE name IN ('Мышь', 'Монитор');
-
--- LIKE — поиск по шаблону: % значит «любые символы», _ значит «один символ»
-SELECT * FROM products WHERE name LIKE 'К%';       -- начинается с К
-SELECT * FROM products WHERE name ILIKE '%к%';     -- ILIKE не учитывает регистр (только PostgreSQL)
-
--- NULL нельзя сравнивать через =, нужен IS NULL
-SELECT * FROM products WHERE discount IS NULL;
-SELECT * FROM products WHERE discount IS NOT NULL;
-```
-
-**Сортировка и ограничение:**
-
-```sql
-SELECT name, price FROM products ORDER BY price DESC;            -- от дорогих к дешёвым
-SELECT name, price FROM products ORDER BY discount DESC, name;   -- по нескольким полям
-
-SELECT name, price FROM products ORDER BY price DESC LIMIT 3;    -- топ-3
-SELECT name, price FROM products ORDER BY id LIMIT 10 OFFSET 20; -- пагинация: пропустить 20, взять 10
-```
-
-Без `ORDER BY` порядок строк не гарантирован. Если порядок важен, указывай его явно.
-
-**Вычисляемые колонки и алиасы:**
-
-```sql
+CREATE TABLE order_log AS
 SELECT
-    name,
-    price,
-    ROUND(price * (1 - discount / 100), 2) AS final_price
-FROM products;
+    g                                  AS id,
+    1 + floor(random() * 1000)::int    AS customer_id,
+    round((random() * 10000)::numeric, 2) AS amount
+FROM generate_series(1, 200000) AS g;
 ```
 
-`AS final_price` даёт колонке имя. Ровно то же самое считала функция `calcTotal` в PHP, только теперь расчёт происходит в базе.
-
-**Агрегатные функции** сворачивают много строк в одно значение:
-
-```sql
-SELECT
-    COUNT(*)   AS total_products,
-    SUM(price) AS total_price,
-    AVG(price) AS avg_price,
-    MIN(price) AS cheapest,
-    MAX(price) AS most_expensive
-FROM products
-WHERE in_stock = TRUE;
-```
-
-`WHERE` сначала отфильтровывает строки, потом агрегат считается по оставшимся. Группировку `GROUP BY` разберём в следующем уроке.
-
-### 4. UPDATE — изменение данных
-
-```sql
--- Изменить одну строку
-UPDATE products SET price = 79000.00 WHERE id = 1;
-
--- Изменить несколько колонок сразу
-UPDATE products SET price = 2700.00, discount = 5 WHERE name = 'Мышь';
-
--- Значение можно считать от текущего
-UPDATE products SET price = price * 1.10 WHERE price < 5000;
-```
-
-### 5. DELETE — удаление данных
-
-```sql
-DELETE FROM products WHERE id = 3;
-DELETE FROM products WHERE in_stock = FALSE;
-```
-
-**Главное правило:** `UPDATE` или `DELETE` без `WHERE` затронет **все строки таблицы**. Без отката это одна из самых частых причин потери данных.
-
-Две защитные привычки:
-
-1. Перед `UPDATE` или `DELETE` напиши тот же `WHERE` в `SELECT` и посмотри, какие строки попадут под удар.
-2. Используй транзакцию. `BEGIN` открывает её, `ROLLBACK` откатывает всё, `COMMIT` фиксирует:
-
-```sql
-BEGIN;
-DELETE FROM products WHERE price < 500;
-SELECT * FROM products;   -- проверяем результат
-ROLLBACK;                 -- не понравилось, откатываем (или COMMIT; чтобы сохранить)
-```
-
-Транзакции мы подробно разберём позже, пока достаточно знать этот приём.
-
----
+Это 200 000 строк, созданных одним запросом.
 
 ## Практическое задание
 
-Создай файл `lesson5.sql` и пиши в него все запросы по порядку. Запускай так:
+Создай файл `lesson6.sql`. Сначала выполни `setup6.sql`, затем пиши запросы по порядку, каждый под своим комментарием `-- N`.
 
-```bash
-psql -U postgres -d shop -f lesson5.sql
-```
+**Часть 1. JOIN**
 
-(для варианта с Docker: `docker exec -i pg-learn psql -U postgres -d shop < lesson5.sql`)
+1. Список товаров: название, цена, название категории. Сортировка по цене по возрастанию.
+2. Все категории с количеством товаров в каждой, включая пустые категории.
+3. Для каждого заказа: id заказа, имя клиента, статус и сумма заказа. Сортировка по id.
+4. Все клиенты и сумма всех их заказов. Клиенты без заказов тоже должны быть в списке, с суммой 0. Сортировка по сумме по убыванию.
 
-**Часть 1. Структура и данные**
+**Часть 2. Группировка и подзапросы**
 
-Создай таблицу `products` с колонками: `id` (автоинкремент, первичный ключ), `name`, `price`, `discount` (по умолчанию 0), `category` (`VARCHAR(50)`, обязательная), `in_stock` (по умолчанию `TRUE`), `created_at` (по умолчанию текущее время). Добавь `CHECK` на цену и скидку. Если таблица осталась с примера выше, удали её командой `DROP TABLE products;` и создай заново.
+5. Клиенты, потратившие в сумме больше 20000.
+6. Товары дороже средней цены.
+7. Клиенты, у которых нет ни одного заказа (через `NOT EXISTS`).
+8. Самый продаваемый товар по общему количеству проданных штук: название и количество.
 
-Затем одним `INSERT` добавь 8 товаров:
+**Часть 3. Индексы**
 
-| name | price | discount | category |
-|---|---|---|---|
-| Ноутбук | 75000.00 | 10 | электроника |
-| Мышь | 2500.00 | 0 | электроника |
-| Клавиатура | 11052.63 | 5 | электроника |
-| Монитор | 24990.00 | 15 | электроника |
-| Стол | 18000.00 | 0 | мебель |
-| Кресло | 32000.00 | 20 | мебель |
-| Лампа | 1500.00 | 0 | мебель |
-| Блокнот | 250.00 | 0 | канцелярия |
+9. Создай таблицу `order_log` из примера выше.
+10. Выполни `EXPLAIN ANALYZE SELECT * FROM order_log WHERE customer_id = 42;` и запиши тип сканирования и время.
+11. Создай индекс по `customer_id`, затем повтори тот же `EXPLAIN ANALYZE`. Сравни результат.
 
-**Часть 2. Запросы на чтение (по одному на пункт)**
+Эталон для сверки:
 
-1. Все товары, отсортированные по цене от дорогих к дешёвым.
-2. Товары категории `электроника` с ценой от 2000 до 30000 включительно.
-3. Товары, в названии которых есть буква «к» (без учёта регистра).
-4. Название, цена и итоговая цена со скидкой (`final_price`, округлённая до 2 знаков) для каждого товара, отсортированные по `final_price` по возрастанию.
-5. Три самых дорогих товара.
-6. Количество товаров, средняя цена и максимальная цена в категории `электроника`.
+| Запрос | Что должно получиться |
+|---|---|
+| 2 | электроника 3, мебель 2, канцелярия 1, книги 0 |
+| 4 | Анна 82500, Борис 50000, Вера 13500, Глеб 0 |
+| 5 | Анна, Борис |
+| 6 | Ноутбук, Кресло (средняя цена 23125) |
+| 7 | Глеб |
+| 8 | Блокнот, 10 шт. |
 
-**Часть 3. Изменение данных**
-
-7. Подними цену всех товаров категории `мебель` на 10%.
-8. Пометь `Лампу` как отсутствующую на складе (`in_stock = FALSE`).
-9. Удали все товары дешевле 500 рублей.
-10. Выведи итоговое состояние таблицы, чтобы проверить результат.
-
-Перед пунктами 7–9 сделай проверочный `SELECT` с тем же `WHERE`, как в разделе про `UPDATE` и `DELETE`. Можешь по желанию обернуть их в `BEGIN` / `ROLLBACK` и убедиться, что откат работает.
+В пунктах 10 и 11 точное время у тебя будет своё. Главное, чтобы `Seq Scan` сменился на `Index Scan` или `Bitmap Index Scan`, а время упало в разы.
 
 ---
 
 ## Решение практического задания
 
-Вот полное решение `lesson5.sql` с комментариями.
+Вот решение `lesson6.sql`. Предварительно выполни `setup6.sql`.
 
 ```sql
--- ===== Часть 1. Структура и данные =====
+-- ===== Часть 1. JOIN =====
 
-DROP TABLE IF EXISTS products;   -- IF EXISTS: файл можно запускать повторно без ошибок
+-- 1. Товары с категориями, по возрастанию цены
+SELECT p.name, p.price, c.name AS category
+FROM products p
+JOIN categories c ON c.id = p.category_id
+ORDER BY p.price;
+-- Блокнот 250, Мышь 2500, Клавиатура 11000, Стол 18000, Кресло 32000, Ноутбук 75000
 
-CREATE TABLE products (
-    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name       VARCHAR(100)   NOT NULL,
-    price      NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
-    discount   NUMERIC(5, 2)  NOT NULL DEFAULT 0 CHECK (discount BETWEEN 0 AND 100),
-    category   VARCHAR(50)    NOT NULL,
-    in_stock   BOOLEAN        NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMP      NOT NULL DEFAULT NOW()
+-- 2. Категории с количеством товаров (включая пустые)
+SELECT c.name AS category, COUNT(p.id) AS products_count
+FROM categories c
+LEFT JOIN products p ON p.category_id = c.id
+GROUP BY c.name
+ORDER BY products_count DESC, c.name;
+-- электроника 3, мебель 2, канцелярия 1, книги 0
+
+-- 3. Заказы: клиент, статус, сумма
+SELECT
+    o.id AS order_id,
+    cu.name AS customer,
+    o.status,
+    SUM(oi.quantity * oi.unit_price) AS total
+FROM orders o
+JOIN customers   cu ON cu.id = o.customer_id
+JOIN order_items oi ON oi.order_id = o.id
+GROUP BY o.id, cu.name, o.status
+ORDER BY o.id;
+-- 1 Анна paid 80000 | 2 Анна paid 2500 | 3 Борис new 50000 | 4 Вера paid 13500
+
+-- 4. Все клиенты и сумма их заказов (у Глеба 0)
+SELECT
+    cu.name AS customer,
+    COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS spent
+FROM customers cu
+LEFT JOIN orders      o  ON o.customer_id = cu.id
+LEFT JOIN order_items oi ON oi.order_id = o.id
+GROUP BY cu.id, cu.name
+ORDER BY spent DESC;
+-- Анна 82500, Борис 50000, Вера 13500, Глеб 0
+
+
+-- ===== Часть 2. Группировка и подзапросы =====
+
+-- 5. Потратили больше 20000
+SELECT cu.name, SUM(oi.quantity * oi.unit_price) AS spent
+FROM customers cu
+JOIN orders      o  ON o.customer_id = cu.id
+JOIN order_items oi ON oi.order_id = o.id
+GROUP BY cu.id, cu.name
+HAVING SUM(oi.quantity * oi.unit_price) > 20000
+ORDER BY spent DESC;
+-- Анна 82500, Борис 50000
+
+-- 6. Товары дороже средней цены (средняя = 23125)
+SELECT name, price
+FROM products
+WHERE price > (SELECT AVG(price) FROM products)
+ORDER BY price DESC;
+-- Ноутбук 75000, Кресло 32000
+
+-- 7. Клиенты без заказов
+SELECT c.name
+FROM customers c
+WHERE NOT EXISTS (
+    SELECT 1 FROM orders o WHERE o.customer_id = c.id
 );
+-- Глеб
 
-INSERT INTO products (name, price, discount, category) VALUES
-    ('Ноутбук',    75000.00, 10, 'электроника'),
-    ('Мышь',        2500.00,  0, 'электроника'),
-    ('Клавиатура', 11052.63,  5, 'электроника'),
-    ('Монитор',    24990.00, 15, 'электроника'),
-    ('Стол',       18000.00,  0, 'мебель'),
-    ('Кресло',     32000.00, 20, 'мебель'),
-    ('Лампа',       1500.00,  0, 'мебель'),
-    ('Блокнот',      250.00,  0, 'канцелярия');
+-- 8. Самый продаваемый товар по штукам
+SELECT p.name, SUM(oi.quantity) AS sold
+FROM products p
+JOIN order_items oi ON oi.product_id = p.id
+GROUP BY p.id, p.name
+ORDER BY sold DESC
+LIMIT 1;
+-- Блокнот 10
 
 
--- ===== Часть 2. Чтение =====
+-- ===== Часть 3. Индексы =====
 
--- 1. Все товары от дорогих к дешёвым
-SELECT * FROM products ORDER BY price DESC;
+-- 9. Тестовая таблица на 200 000 строк
+DROP TABLE IF EXISTS order_log;
 
--- 2. Электроника с ценой от 2000 до 30000 (BETWEEN включает обе границы)
-SELECT *
-FROM products
-WHERE category = 'электроника'
-  AND price BETWEEN 2000 AND 30000;
--- Результат: Мышь, Клавиатура, Монитор (Ноутбук дороже 30000)
-
--- 3. Название содержит «к» в любом регистре
-SELECT * FROM products WHERE name ILIKE '%к%';
--- Результат: Ноутбук, Клавиатура, Кресло, Блокнот
-
--- 4. Цена со скидкой, по возрастанию
+CREATE TABLE order_log AS
 SELECT
-    name,
-    price,
-    ROUND(price * (1 - discount / 100), 2) AS final_price
-FROM products
-ORDER BY final_price;
+    g                                     AS id,
+    1 + floor(random() * 1000)::int       AS customer_id,
+    round((random() * 10000)::numeric, 2) AS amount
+FROM generate_series(1, 200000) AS g;
 
--- 5. Топ-3 по цене
-SELECT name, price FROM products ORDER BY price DESC LIMIT 3;
--- Результат: Ноутбук, Кресло, Монитор
+ANALYZE order_log;   -- обновить статистику, чтобы планировщик видел реальные данные
 
--- 6. Статистика по электронике
-SELECT
-    COUNT(*)             AS total_products,
-    ROUND(AVG(price), 2) AS avg_price,
-    MAX(price)           AS max_price
-FROM products
-WHERE category = 'электроника';
--- Результат: 4 | 28385.66 | 75000.00
+-- 10. До индекса
+EXPLAIN ANALYZE SELECT * FROM order_log WHERE customer_id = 42;
 
+-- 11. Создаём индекс и повторяем
+CREATE INDEX idx_order_log_customer_id ON order_log (customer_id);
+ANALYZE order_log;
 
--- ===== Часть 3. Изменение данных =====
-
-BEGIN;
-
--- 7. Мебель дорожает на 10%
-SELECT name, price FROM products WHERE category = 'мебель';   -- проверка перед UPDATE
-UPDATE products SET price = ROUND(price * 1.10, 2) WHERE category = 'мебель';
-
--- 8. Лампы нет на складе
-SELECT * FROM products WHERE name = 'Лампа';                  -- проверка
-UPDATE products SET in_stock = FALSE WHERE name = 'Лампа';
-
--- 9. Удаляем всё дешевле 500
-SELECT * FROM products WHERE price < 500;                     -- проверка
-DELETE FROM products WHERE price < 500;
-
-COMMIT;   -- если хочешь потренировать откат, замени на ROLLBACK;
-
--- 10. Итоговое состояние
-SELECT * FROM products ORDER BY id;
+EXPLAIN ANALYZE SELECT * FROM order_log WHERE customer_id = 42;
 ```
 
-Итоговый `SELECT` должен показать такое (без колонки `created_at`):
+**Что должно получиться в пунктах 10 и 11.** Числа у тебя будут свои, но картина такая:
 
-| id | name | price | discount | category | in_stock |
-|---|---|---|---|---|---|
-| 1 | Ноутбук | 75000.00 | 10.00 | электроника | t |
-| 2 | Мышь | 2500.00 | 0.00 | электроника | t |
-| 3 | Клавиатура | 11052.63 | 5.00 | электроника | t |
-| 4 | Монитор | 24990.00 | 15.00 | электроника | t |
-| 5 | Стол | 19800.00 | 0.00 | мебель | t |
-| 6 | Кресло | 35200.00 | 20.00 | мебель | t |
-| 7 | Лампа | 1650.00 | 0.00 | мебель | f |
+| | Тип сканирования | Время (порядок величины) |
+|---|---|---|
+| До индекса | `Seq Scan` или `Parallel Seq Scan` (в плане может быть `Gather`) | единицы или десятки миллисекунд |
+| После индекса | `Bitmap Index Scan` + `Bitmap Heap Scan` (или `Index Scan`) | доли миллисекунды |
 
-**На что стоит обратить внимание:**
+В плане до индекса есть строка `Rows Removed by Filter` с числом около 199 800. Это количество строк, которые база прочитала и выбросила, чтобы найти ~200 нужных. Индекс убирает эту лишнюю работу.
 
-`ORDER BY final_price` в запросе 4 использует алиас из `SELECT`. В PostgreSQL так можно только в `ORDER BY`. В `WHERE` алиас уже не сработает, потому что `WHERE` выполняется раньше, чем вычисляются выражения из `SELECT`. Там пришлось бы повторить всё выражение целиком.
+**Ключевые моменты решения:**
 
-`ROUND(AVG(price), 2)` в запросе 6 нужен, потому что `AVG` возвращает `NUMERIC` с длинным хвостом знаков (`28385.6575000000000000`). Без округления вывод был бы неудобным.
+В запросе 3 все колонки из `SELECT`, не обёрнутые в агрегат (`o.id`, `cu.name`, `o.status`), перечислены в `GROUP BY`. Это то самое правило из урока. Без этого PostgreSQL выдаст ошибку.
 
-`ILIKE` в запросе 3 с кириллицей зависит от локали базы. В образе `postgres` из Docker и в обычной установке с UTF-8 всё работает. Если база создана с локалью `C`, регистр у не-ASCII символов может не учитываться. Если найдёшь только «Клавиатуру» и «Кресло» или только «Ноутбук» и «Блокнот», причина в этом.
+В запросе 4 нужны **два** `LEFT JOIN`, а не один. Если после `LEFT JOIN orders` поставить обычный `JOIN order_items`, строка Глеба (у него нет заказов, значит, нет и позиций) отфильтруется, и он пропадёт из результата. `COALESCE` превращает `NULL` из пустой суммы в 0.
 
-В пункте 7 `ROUND` формально не обязателен: колонка `NUMERIC(10, 2)` сама округлит значение при записи. Но явное округление показывает намерение и делает запрос понятнее.
+В запросе 5 условие стоит в `HAVING`, а не в `WHERE`, потому что фильтруется уже посчитанная сумма. Алиас `spent` в `HAVING` использовать нельзя, поэтому выражение пришлось повторить.
 
-Строки с `id = 8` в таблице нет, а новая вставка получит `id = 9`, а не 8. Счётчик `IDENTITY` никогда не переиспользует выданные номера, даже после `DELETE`. Это нормально и даже полезно: старые ссылки на `id` никогда случайно не укажут на другую запись.
+В запросе 8 `LIMIT 1` возьмёт одну строку даже при ничьей. Если бы у двух товаров было по 10 проданных штук, второй просто не показался бы. Для учебных данных это не важно, но в реальной отчётности стоит помнить.
 
-Транзакция вокруг части 3 здесь для привычки. В реальной работе так делают всегда, когда запускают `UPDATE` или `DELETE` руками на живой базе.
+В пункте 11 стоит повторный `ANALYZE`. Это команда, которая обновляет статистику таблицы, по которой планировщик решает, использовать ли индекс. В реальной работе её запускает автоматически autovacuum, но в эксперименте, сразу после создания таблицы, запускать вручную надёжнее.
 
-Запусти файл, сверь вывод с таблицей выше, и переходим к Уроку 6: JOIN, подзапросы и индексы.
+Индекс сработал потому, что условие **селективное**: под `customer_id = 42` попадает примерно 0,1% строк. Если бы фильтр отбирал половину таблицы, планировщик всё равно выбрал бы `Seq Scan`, и это было бы правильное решение.
+
+**Бонус.** В уроке я говорил, что внешние ключи PostgreSQL не индексирует сам. Вот индексы, которые стоило бы добавить в схему магазина:
+
+```sql
+CREATE INDEX idx_products_category_id   ON products (category_id);
+CREATE INDEX idx_orders_customer_id     ON orders (customer_id);
+CREATE INDEX idx_order_items_order_id   ON order_items (order_id);
+CREATE INDEX idx_order_items_product_id ON order_items (product_id);
+```
+
+Запусти файл, сверь результаты с эталоном и переходим к Уроку 7: подключение PHP к PostgreSQL через PDO.
